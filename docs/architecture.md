@@ -1,6 +1,6 @@
 # CodeHype Architecture
 
-*Planning document, v0.1. Source requirements: [prompt.md](./prompt.md). Stack conventions: [standards.md](./standards.md) (Alta Redwood technical stack, sections 1 and 8; game-specific sections are intentionally ignored).*
+*Planning document, v0.2. Source requirements: [prompt.md](./prompt.md). Stack conventions: [standards.md](./standards.md) (Alta Redwood technical stack, sections 1, 8, and 9; game-specific sections are intentionally ignored).*
 
 CodeHype is a local-first, desktop-first text editor with a three-column layout (files / editor / AI dialogue). It ships as a local web app now and must stay portable to Electron or a mobile shell later. Per the Alta Redwood stack, it must **run with zero configuration**, **work on a plain static host with no PHP**, and **degrade gracefully** when no AI is available.
 
@@ -51,9 +51,9 @@ CodeHype is a local-first, desktop-first text editor with a three-column layout 
 +-----------------------------------------------------------------------+
 ```
 
-**Why no framework/build step:** the standards favor zero-config local play and static hosting. Source is native ES modules served as-is. The only vendored artifact is a prebuilt CodeMirror 6 bundle (`vendor/`), produced once by a documented script, so day-to-day development needs no bundler. If the module count grows enough to hurt, revisit with Vite; the module boundaries below do not change.
+**Why no framework/build step:** the standards favor zero-config local play and static hosting. Source is native ES modules served as-is. The only vendored artifact is a single prebuilt CodeMirror 6 bundle (`vendor/`), produced once by a documented script from one dependency tree (`@codemirror/state`, `@codemirror/view`, `@codemirror/merge`, and curated language modes) so duplicate `@codemirror/state` instances can never occur and day-to-day development needs no bundler. If the module count grows enough to hurt, revisit with Vite; the module boundaries below do not change.
 
-**Run mode (v1):** a local CLI server plus a local web page, with no desktop wrapper yet. `php -S localhost:8000` (enables the proxy) or any static server (`npx serve`); both must work. Electron is deferred; the adapter boundaries keep it a later swap.
+**Run mode (v1):** a local CLI server plus a local web page, with no desktop wrapper yet. `php -S localhost:8000 router.php` (enables the proxy) or any static server (`npx serve`); both must work. Because `php -S` is single-threaded by default (and `PHP_CLI_SERVER_WORKERS` is unavailable on standard Windows PHP builds), all runtime ES modules load eagerly at boot and non-essential background requests (`complete`, `store.php` sync) pause while a `chat` stream is open. Electron is deferred; the adapter boundaries keep it a later swap.
 
 ---
 
@@ -62,6 +62,7 @@ CodeHype is a local-first, desktop-first text editor with a three-column layout 
 ```
 codehype/
   index.html              # app shell (static-host entry point)
+  router.php              # dev router for `php -S` (denies /storage/, serves static + /api/)
   config.php              # defaults (committed): providers, storage driver
   config.local.php        # overrides + API keys (git-ignored)
   api/                    # optional PHP endpoints (see section 9)
@@ -69,7 +70,7 @@ codehype/
     health.php            # capability probe: { php, sqlite, providers }
     store.php             # settings/history persistence (SQLite/MySQL)
   src/
-    main.js               # boots modules in order, exposes window.CODEHYPE
+    main.js               # boots modules eagerly in order, exposes window.CODEHYPE
     core/
       registry.js         # G.mods.<name> module registry
       bus.js              # tiny event bus
@@ -91,7 +92,8 @@ codehype/
       tokens.css          # color/typography variables
       app.css
   vendor/                 # prebuilt CodeMirror bundle (+ build script)
-  data/                   # JSON: fonts list, provider catalog, fallback copy
+  data/                   # public static JSON: fonts, provider catalog, defaults, fallback copy
+  storage/                # writable runtime data (SQLite DB; git-ignored, HTTP-denied)
   tests/                  # node:test suites + Playwright flows
   docs/
     prompt.md  standards.md  architecture.md
@@ -127,6 +129,11 @@ Following the standards' fault-tolerant module pattern:
 
 **Events (initial set):** `project:opened`, `project:closed`, `file:selected`, `file:saved`, `buffer:changed`, `ai:status`, `ai:model-changed`, `edits:proposed`, `edits:applied`, `settings:changed`.
 
+### 4.1 Autosave and AI auto-apply, clarified
+
+- **Autosave:** the `editor` module writes the active buffer to disk after a short idle debounce (default 1500 ms) when enabled. It only applies to `fsa`/`virtual` files; app (virtual) files always autosave. Off by default for real project files so the AI and the user never silently overwrite work; toggled in Settings.
+- **AI auto-apply (not in v1):** whether an AI-proposed change goes into the file only after you click Apply (v1) or immediately. If added later it would be limited to the active buffer, go through the undo stack, and stay off by default. Independent of autosave: with both off, nothing the AI suggests reaches disk without two deliberate user actions (Apply, then Save).
+
 ---
 
 ## 5. Platform adapters
@@ -138,18 +145,22 @@ All environment-specific code lives behind small interfaces so the UI is portabl
 ```
 interface FS {
   kind: 'fsa' | 'readonly' | 'virtual'
-  pickDirectory(): Promise<Project>          // "Open folder" button
-  listTree(project): Promise<TreeNode[]>     // nested, depth-aware
-  readFile(project, path): Promise<string>
-  writeFile(project, path, text): Promise<void>   // throws if readonly
-  createFile / rename / delete                    // fsa + virtual only
+  pickDirectory(): Promise<Project>                              // "Open folder" button
+  listTree(project): Promise<TreeNode[]>                         // nested, depth-aware
+  stat(project, path): Promise<{ size: number, mtimeMs: number }>
+  readFile(project, path): Promise<{ text: string, mtimeMs: number }>
+  writeFile(project, path, text, expectedMtimeMs?): Promise<{ mtimeMs: number }> // throws if readonly or stale
+  createFile / rename / delete                                   // fsa + virtual only
 }
 ```
 
 - **`fsa`** (Chromium desktop, the v1 read/write target): `showDirectoryPicker({ mode: 'readwrite' })`. Directory handles are persisted in IndexedDB so "recent projects" survive reloads; on reopen, re-request permission with a user gesture.
 - **`readonly`** (Firefox/Safari): `<input webkitdirectory>` yields files for reading and AI context; saving falls back to download. The UI says so plainly.
 - **`virtual`**: files stored in IndexedDB, labelled "saved in app". This backs the left panel's collapsible "Saved files" list and the no-project scratch editor.
-- **Ignored by default** in tree and AI context: `.git`, `node_modules`, build output, binaries, files over a size cap. Configurable.
+- **Ignored by default** in tree and AI context: `.git`, `node_modules`, build output, `storage`, binaries, files over a size cap. Configurable.
+- **Encoding and external-edit safety**: `readFile` checks for NUL bytes and decodes with `TextDecoder('utf-8', { fatal: true })`, surfacing binary or non-UTF-8 files as uneditable rather than corrupting them. `writeFile` compares `File.lastModified` against `expectedMtimeMs` when provided so external changes (`git`, formatters, other editors) trigger a conflict prompt instead of being silently overwritten.
+
+**Editor adapter** (`adapters/editor/codemirror.js`): wraps CodeMirror 6 behind editor-agnostic primitives (`mount`, `openBuffer`, `getSelection`, `applyEdit` with single-step undo grouping, `setGhostText` / `clearGhostText` with Tab/Esc handling, and `renderDiff`). Feature modules (`editor`, `completion`, `dialogue`) call this adapter via `G.mods.editor` and never import `@codemirror/*` directly.
 
 **Storage adapter**: one interface for settings, recent projects, and chat history. `local.js` is always available; `remote.js` is used when `health.php` reports PHP + a working DB. Same data either way.
 
@@ -209,7 +220,7 @@ ai.listModels()                                         -> [{ provider, model, a
 
 Resolution order for the **selected** provider:
 1. **PHP proxy** (`api/llm.php`), if `health.php` reports it. Required for cloud providers so API keys never reach the browser.
-2. **Browser-direct Ollama**, which works on static hosts when Ollama allows the origin via `OLLAMA_ORIGINS`. The endpoint is **inferred**: probe, in order, a user-set URL, the configured URL, `http://localhost:11434`, and `http://127.0.0.1:11434` (`GET /api/tags`, short timeout), then remember the first that answers. If a probe fails with a CORS error, the UI shows the exact `OLLAMA_ORIGINS` value to set for the current origin.
+2. **Browser-direct Ollama**, which works on static hosts when Ollama allows the origin via `OLLAMA_ORIGINS`. The endpoint is **inferred**: probe, in order, a user-set URL, the configured URL, `http://localhost:11434`, and `http://127.0.0.1:11434` (`GET /api/tags`, short timeout), then remember the first that answers. Because browsers surface both CORS failures and connection-refused errors as an identical `TypeError`, a failed probe runs a follow-up `fetch(baseUrl, { mode: 'no-cors' })`: an `opaque` response proves Ollama is running and blocked by CORS (so the UI shows the exact `OLLAMA_ORIGINS` value to set for the current origin), whereas a second `TypeError` means Ollama is not reachable (or blocked by HTTPS-to-loopback Private Network Access rules on remote HTTPS hosts, noted in the setup hint).
 3. Return `null`. The caller owns the fallback.
 
 Provider interface (`ai/providers/*`): `id`, `listModels()`, `chat()`, `complete()`, normalized to a common chunk format. Adding a provider is a drop-in file plus an entry in `data/providers.json` (documented in `MODDING.md`).
@@ -226,38 +237,59 @@ Cloud keys live in `config.local.php` only. In a pure static deployment, cloud p
 
 ### 7.3 Context building
 
-Each request is assembled from: the system prompt and the **active file only by default** (with cursor and selection), plus any files the user explicitly attaches. An "include project" toggle in the dialogue panel adds the project tree and lets the model request further files, subject to the ignore list. A token-budget trimmer drops lowest-priority context first. Without the toggle, edit proposals are restricted to the active file.
+Each request is assembled from: the system prompt and the **active file only by default** (with cursor and selection), plus any files the user explicitly attaches. An "include project" toggle in the dialogue panel adds the project tree and lets the model request further files via a bounded client-side read loop (capped at 3 rounds and the context byte/token budget per prompt): the browser reads requested paths through the FS adapter (subject to path-safety, ignore-list, and UTF-8 checks) and supplies them in a follow-up turn. A token-budget trimmer drops lowest-priority context first. Without the toggle, file reads and edit proposals are restricted to the active file.
 
 ### 7.4 Edit protocol (agent behaviour)
 
-The model answers in one of two shapes, declared via a structured response:
+To keep chat streaming responsive token-by-token and avoid fragile JSON-escaped source code on small local models, responses stream normal Markdown prose directly and express structured actions as tagged fenced blocks (or provider-native tool calls where supported), which `ai/edits.js` normalizes into three internal shapes:
 
 ```
-{ "type": "message", "text": "..." }                       // answer or follow-up question
-{ "type": "edits", "summary": "...", "edits": [
+{ "type": "message", "text": "..." }                       // streamed prose or follow-up question
+{ "type": "read",    "paths": ["src/utils.js"] }           // request project files ("include project" only)
+{ "type": "edits",   "summary": "...", "edits": [
     { "path": "src/a.js", "op": "replace", "find": "...", "replace": "..." },
     { "path": "src/b.js", "op": "write",   "content": "..." } ] }
 ```
 
+Wire format for fenced actions (works uniformly across small Ollama models and cloud models without double-escaping code):
+
+````
+<<<READ
+src/utils.js
+>>>
+
+<<<EDIT src/a.js
+<<<<<<< SEARCH
+const oldVal = 1;
+=======
+const oldVal = 2;
+>>>>>>> REPLACE
+>>>
+
+<<<WRITE src/b.js
+export const created = true;
+>>>
+````
+
 Safety rules (enforced in `ai/edits.js`, not in the prompt):
 - Paths are resolved inside the open project root; `..`, absolute paths, and ignored directories are rejected.
 - `replace` edits require an exact, unique match of `find`; otherwise the edit is flagged as failed rather than guessed.
-- **Edits are proposals first.** The dialogue shows a per-file diff with Apply / Reject; nothing is written without user action in v1. A later setting may allow auto-apply to the active buffer only.
-- Applied edits to the open buffer go through the editor's undo stack; edits to other files are snapshotted so a single "Undo last AI edit" restores them.
+- **Edits are proposals first.** The dialogue shows a per-file diff (via `adapters/editor` `renderDiff`) with Apply / Reject; nothing is written without user action in v1. A later setting may allow auto-apply to the active buffer only.
+- Applied edits check `expectedMtimeMs` first so external disk edits are never clobbered. Edits to the open buffer go through the editor's undo stack; edits to other files record pre- and post-edit snapshots + `mtimeMs` so "Undo last AI edit" restores them only if the file has not been modified since.
 - With a read-only FS adapter, edits can only be applied to buffers or exported, and the UI says so.
 
-Responses that fail to parse are cleaned in code (strip preambles, extract JSON) before falling back to plain `message` display.
+Malformed action blocks are flagged cleanly without hiding surrounding prose.
 
 ### 7.5 Presentation rules from the standards
 
 - Every AI-written line carries a small, consistent **`AI`** tag.
 - One shared tone clause is interpolated into all system prompts (style plus hard limits, not rating labels).
-- Spend AI only when watched: completions are debounced, cancelled on further typing (`AbortController`), only fire in the focused editor, and are rate-capped; no background generation while the tab is hidden.
+- Spend AI only when watched: completions are debounced, cancelled on further typing (`AbortController`), paused while a `chat` stream is active on single-threaded local PHP, only fire in the focused editor, and are rate-capped; no background generation while the tab is hidden.
 - Agent boundary: the assistant refuses out-of-scope requests (outside the project/editor), stops immediately on user cancel, and shows an "unavailable" state when no capable model is configured.
 
 ### 7.6 Inline completion
 
-CodeMirror extension renders ghost text; Tab accepts, Esc dismisses. Uses `ai.complete()` with prefix/suffix (fill-in-the-middle where the model supports it). Small local models are the default target, so latency budget and a minimum-idle debounce are configurable in `config.php`.
+`modules/completion` drives ghost text through the `adapters/editor` interface (Tab accepts, Esc dismisses). Uses `ai.complete()` with `prefix`/`suffix`: native fill-in-the-middle (FIM) is used when the model supports FIM tokens (for example `qwen2.5-coder`, `codellama`, `deepseek-coder`), falling back to prefix-only / prompt-wrapped completion for general chat models such as `llama3.2`. `config.php` allows an optional dedicated `completion.model` alongside latency budget and minimum-idle debounce.
 
 ---
 
@@ -267,8 +299,9 @@ Per the standards' pattern: `config.php` (committed defaults) merged with `confi
 
 ```
 return [
-  'storage' => ['driver' => 'sqlite', 'sqlite_path' => __DIR__.'/data/codehype.sqlite'],
+  'storage' => ['driver' => 'sqlite', 'sqlite_path' => __DIR__.'/storage/codehype.sqlite'],
   // 'storage' => ['driver' => 'mysql', 'dsn' => '...', 'user' => '...', 'pass' => '...'],
+  'security' => ['allow_remote' => false, 'allowed_origins' => []],
   'ai' => [
     'default_provider' => 'ollama',
     'providers' => [
@@ -276,7 +309,7 @@ return [
       'openai'    => ['api_key' => '', 'default_model' => '...'],
       'anthropic' => ['api_key' => '', 'default_model' => '...'],
     ],
-    'completion' => ['enabled' => true, 'debounce_ms' => 400, 'max_tokens' => 64],
+    'completion' => ['enabled' => true, 'model' => null, 'debounce_ms' => 400, 'max_tokens' => 64],
   ],
 ];
 ```
@@ -295,7 +328,12 @@ Static-host mode has no PHP, so the same defaults come from `data/defaults.json`
 | `POST api/llm.php?action=complete` | Short completion |
 | `GET/PUT api/store.php?key=...` | Settings, recent projects, chat history |
 
-Security: the proxy binds to local use by default (localhost origin check), rejects unknown providers/models, caps request size, and never echoes keys or upstream error bodies containing them. It never touches the user's project files; **all file reads/writes happen in the browser through the FS adapter.**
+Security and streaming hygiene:
+- **Local-only by default:** endpoints require a loopback `REMOTE_ADDR` (`127.0.0.1` / `::1`) unless `security.allow_remote` is explicitly enabled in `config.local.php` alongside an origin allowlist/auth guard (preventing accidental exposure of cloud API keys or shared history on remote PHP hosts).
+- **Same-origin verification:** `POST`/`PUT` validate `Origin` (and `Sec-Fetch-Site` when present); `GET` endpoints do not fail when browsers omit `Origin` on same-origin requests.
+- **Protected runtime directory:** `storage/` is outside `data/` and blocked from direct HTTP reads via `.htaccess`, an `index.php` guard, and `router.php`.
+- **Stream responsiveness:** `api/llm.php` holds no PHP session lock, disables output buffering, sets `ignore_user_abort(false)`, and checks `connection_aborted()` on stream chunks so cancelling from the browser frees `php -S` immediately.
+- **Strict isolation:** rejects unknown providers/models, caps request size, truncates safely on UTF-8 boundaries, never echoes keys or raw upstream error bodies containing them, and never touches the user's project files; **all file reads/writes happen in the browser through the FS adapter.**
 
 ---
 
@@ -308,7 +346,7 @@ Security: the proxy binds to local use by default (localhost origin check), reje
 | App ("virtual") files | IndexedDB | IndexedDB (kept local by design) |
 | Chat history (per project) | IndexedDB | DB or IndexedDB |
 
-Saved records reference stable ids/keys; schema changes use a version field with migrations, and keys are never renamed.
+Saved records use a `{ schema_version, updated_at, data }` envelope referencing stable ids/keys; keys are never renamed, schema changes migrate forward by `schema_version`, and when syncing between browser storage and `api/store.php` at startup, the record with the newer `updated_at` wins so a slow or offline server response never overwrites newer local edits.
 
 ---
 
@@ -320,9 +358,9 @@ Toolbar button calls `share` module: `navigator.share({ title, text })` where su
 
 ## 12. Testing and verification
 
-Per standards section 8:
-- **`npm test`**: dependency-light `node:test` suites for pure logic: edit parsing/validation/path-safety, context trimming, config merge, provider response normalization (mocked), module-load fault tolerance, storage adapter parity.
-- **Playwright flows** (fresh contexts, local assets, **mocked AI**, no accounts): open folder via a mocked FS adapter, edit and save, collapse panels, switch model, review and apply an AI edit proposal, settings persistence.
+Per standards sections 8 and 9:
+- **`npm test`**: dependency-light `node:test` suites for pure logic: fenced edit/read parsing, path-safety, `mtimeMs` conflict checks, UTF-8/Unicode boundary truncation, context trimming, config merge, provider response normalization (mocked), module-load fault tolerance, storage envelope parity (`updated_at` / `schema_version`).
+- **Playwright flows** (fresh contexts, local assets, **mocked AI**, no accounts, plus a serial `--workers=1` script for constrained machines): open folder via a mocked FS adapter, edit and save, collapse panels, switch model, review and apply an AI edit proposal, settings persistence.
 - **Hidden-tab automation:** init script overriding `requestAnimationFrame` with `setTimeout`.
 - **Dated audits** (provenance: date, commit, platform, method) recorded under `docs/`, with limitations tagged *Observed / Not observed / Current limitation / Intentional tradeoff*.
 - The real FSA picker cannot be automated headlessly; real-directory behavior is verified manually and recorded as such.
@@ -342,7 +380,7 @@ Per standards section 8:
 2. **Files and editing:** FS adapter (fsa + virtual + readonly), tree view, recent projects, saved-files list, CodeMirror adapter, tabs, save, scratch buffer.
 3. **Dialogue + AI core:** AI client, Ollama provider, provider/model swapper, streaming chat, fallback states.
 4. **Agent edits:** context builder, edit protocol, diff review/apply/undo, path safety, tests.
-5. **PHP layer + cloud:** `config.php`, health probe, LLM proxy, OpenAI/Anthropic providers, SQLite store.
+5. **PHP layer + cloud:** `config.php`, `router.php`, health probe, LLM proxy, OpenAI/Anthropic providers, SQLite store.
 6. **Completion and share:** inline ghost-text completion, share adapter.
 7. **Hardening:** Playwright flows, audits, `API.md`, `AI_CONTENT.md`, `MODDING.md`, README.
 
@@ -358,8 +396,3 @@ Per standards section 8:
 | 4 | Browser targets | **Chromium** for read/write. Other browsers get the read-only adapter. |
 | 5 | Electron | **Later.** For now it runs as a local CLI server plus local web page (see section 2). |
 | 6 | AI project scope | **Active file only by default**; the project is opt-in via an "include project" toggle. |
-
-### 4.1 Autosave and AI auto-apply, clarified
-
-- **Autosave:** the `editor` module writes the active buffer to disk after a short idle debounce (default 1500 ms) when enabled. It only applies to `fsa`/`virtual` files; app (virtual) files always autosave. Off by default for real project files so the AI and the user never silently overwrite work; toggled in Settings.
-- **AI auto-apply (not in v1):** whether an AI-proposed change goes into the file only after you click Apply (v1) or immediately. If added later it would be limited to the active buffer, go through the undo stack, and stay off by default. Independent of autosave: with both off, nothing the AI suggests reaches disk without two deliberate user actions (Apply, then Save).
