@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f4f3f0">
+    <meta name="description" content="A local-first code editor with an AI coding assistant.">
+    <title>CodeHype — Local code editor</title>
+    <link rel="icon" href="./assets/feather.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./src/styles/tokens.css">
+    <link rel="stylesheet" href="./src/styles/app.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <button class="brand-button" type="button" aria-label="CodeHype home">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M16.4 28.5c-1.6-8.3-.9-16.7 2.4-25.3 2.7 5.2 7.3 9.5 9.3 13.7-2.7 4.7-6.7 8.3-11.7 11.6Z"/>
+            <path d="M16.6 28.2c.4-7.9 1.4-15.5 2.2-24.1M17.3 20.1l-5.8-4.4m6.8-1.5 5.9-4.1m-6.7 10.1 7 1.3"/>
+            <path class="brand-accent" d="M5 25.8h7.2"/>
+          </svg>
+          <span>Code<span class="brand-hype">Hype</span></span>
+        </button>
+        <div class="topbar-project">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="project-name">Untitled workspace</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="icon-button" id="toggle-files" type="button" title="Toggle files panel" aria-label="Toggle files panel" aria-expanded="true">
+            <span aria-hidden="true">▤</span>
+          </button>
+          <button class="icon-button" id="share-button" type="button" title="Share active file" aria-label="Share active file">
+            <span aria-hidden="true">↗</span>
+          </button>
+          <button class="button button-quiet" id="settings-button" type="button">
+            <span aria-hidden="true">⚙</span> Settings
+          </button>
+          <button class="icon-button" id="toggle-assistant" type="button" title="Toggle assistant panel" aria-label="Toggle assistant panel" aria-expanded="true">
+            <span aria-hidden="true">☷</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="workspace" id="workspace">
+        <aside class="panel file-panel" id="file-panel" aria-label="Project files">
+          <div class="panel-heading">
+            <div>
+              <span class="eyebrow">WORKSPACE</span>
+              <h1>Files</h1>
+            </div>
+            <button class="icon-button compact" id="new-file" type="button" title="New saved file" aria-label="New saved file">＋</button>
+          </div>
+          <div class="file-actions">
+            <button class="button button-primary full-width" id="open-folder" type="button">
+              <span aria-hidden="true">⌂</span> Open folder
+            </button>
+            <button class="button button-quiet full-width recent-project-button" id="restore-project" type="button" hidden>Reopen recent folder</button>
+            <input id="directory-input" type="file" webkitdirectory multiple hidden>
+          </div>
+          <div class="tree-section">
+            <div class="section-label"><span>PROJECT</span><span id="file-count" class="muted">0</span></div>
+            <div class="file-tree" id="project-tree">
+              <div class="empty-note">Open a folder to browse your project.</div>
+            </div>
+          </div>
+          <div class="saved-section">
+            <button class="section-label section-toggle" id="saved-toggle" type="button" aria-expanded="true">
+              <span><span class="disclosure">⌄</span> SAVED IN CODEHYPE</span><span id="saved-count" class="muted">0</span>
+            </button>
+            <div class="file-tree saved-tree" id="saved-files"></div>
+          </div>
+          <div class="panel-footer">
+            <span class="connection-indicator" id="filesystem-status"></span>
+            <span id="filesystem-label">Local workspace</span>
+          </div>
+        </aside>
+
+        <section class="editor-panel" aria-label="Code editor">
+          <div class="editor-toolbar">
+            <div class="tabs" id="editor-tabs" role="tablist" aria-label="Open files"></div>
+            <div class="editor-actions">
+              <span class="save-state" id="save-state">All changes saved</span>
+              <button class="button button-small" id="save-file" type="button" title="Save (Ctrl+S)">Save</button>
+            </div>
+          </div>
+          <div class="editor-host-wrap">
+            <div id="editor-host" class="editor-host" aria-label="Source editor"></div>
+          </div>
+          <div class="editor-statusbar">
+            <span id="active-file-label">scratch.md</span>
+            <span class="status-separator">·</span>
+            <span id="language-label">Markdown</span>
+            <span class="status-spacer"></span>
+            <span id="cursor-position">Ln 1, Col 1</span>
+            <span class="status-separator">·</span>
+            <span>UTF-8</span>
+          </div>
+        </section>
+
+        <aside class="panel assistant-panel" id="assistant-panel" aria-label="AI assistant">
+          <div class="assistant-heading">
+            <div class="assistant-title">
+              <span class="assistant-orbit" aria-hidden="true"><span></span></span>
+              <div><span class="eyebrow">PAIR PROGRAMMER</span><h2>Assistant</h2></div>
+            </div>
+            <span class="ai-badge">AI</span>
+          </div>
+          <div class="model-controls">
+            <label class="control-label" for="model-select">OLLAMA MODEL</label>
+            <div class="model-row">
+              <select id="model-select" aria-label="Ollama model">
+                <option value="">Checking local models…</option>
+              </select>
+              <button class="icon-button compact" id="refresh-models" type="button" title="Refresh models" aria-label="Refresh models">↻</button>
+            </div>
+            <div class="provider-status" id="ai-status"><span class="status-dot status-dot-muted"></span><span>Looking for Ollama…</span></div>
+          </div>
+          <div class="chat-transcript" id="chat-transcript" aria-live="polite">
+            <div class="welcome-card">
+              <div class="welcome-icon" aria-hidden="true">✳</div>
+              <h3>A clearer head for your code.</h3>
+              <p>Ask a question, explore an idea, or request a change. Suggested edits are reviewed before they’re applied.</p>
+              <button class="suggestion" type="button" data-prompt="Explain the current file and point out anything surprising.">Explain this file <span>↗</span></button>
+              <button class="suggestion" type="button" data-prompt="Review the current file for bugs and suggest focused improvements.">Review for issues <span>↗</span></button>
+            </div>
+          </div>
+          <div class="chat-composer">
+            <label class="include-project"><input id="include-project" type="checkbox"><span>Include project files</span></label>
+            <div class="composer-box">
+              <textarea id="chat-prompt" rows="3" placeholder="Ask CodeHype anything…" aria-label="Message the AI assistant"></textarea>
+              <div class="composer-bottom">
+                <span class="composer-hint">Enter to send · Shift + Enter for a new line</span>
+                <button class="send-button" id="send-prompt" type="button" aria-label="Send message">↑</button>
+              </div>
+            </div>
+            <p class="privacy-note">Your code stays on this device when using Ollama.</p>
+          </div>
+        </aside>
+      </main>
+      <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
+    </div>
+
+    <dialog class="settings-dialog" id="settings-dialog" aria-labelledby="settings-title">
+      <form method="dialog" class="settings-shell">
+        <header class="settings-header">
+          <div><span class="eyebrow">PERSONALIZE YOUR SPACE</span><h2 id="settings-title">Settings</h2></div>
+          <button class="icon-button" value="cancel" aria-label="Close settings">×</button>
+        </header>
+        <div class="settings-content">
+          <section class="settings-section">
+            <h3>Appearance</h3>
+            <label class="settings-row"><span><strong>Dark theme</strong><small>Use a darker editor workspace</small></span><input id="setting-theme" type="checkbox" class="switch"></label>
+            <label class="settings-row" for="setting-editor-font"><span><strong>Editor font</strong><small>Choose a locally installed monospace font</small></span><select id="setting-editor-font"></select></label>
+            <label class="settings-row" for="setting-ui-font"><span><strong>Interface font</strong><small>Sans-serif or monospace</small></span><select id="setting-ui-font"><option value="sans">Sans-serif</option><option value="mono">Monospace</option></select></label>
+            <label class="settings-row" for="setting-font-size"><span><strong>Editor size</strong><small id="font-size-label">14 px</small></span><input id="setting-font-size" type="range" min="12" max="20" step="1"></label>
+          </section>
+          <section class="settings-section">
+            <h3>Editor</h3>
+            <label class="settings-row"><span><strong>Autosave project files</strong><small>Off by default to protect unsaved work</small></span><input id="setting-autosave" type="checkbox" class="switch"></label>
+          </section>
+          <section class="settings-section">
+            <h3>Local AI</h3>
+            <label class="settings-row" for="setting-model"><span><strong>Current model</strong><small>Available models from Ollama</small></span><select id="setting-model"></select></label>
+            <label class="settings-row settings-column" for="setting-ollama-url"><span><strong>Ollama address</strong><small>Leave blank to detect a local Ollama server</small></span><input id="setting-ollama-url" type="url" placeholder="http://localhost:11434"></label>
+            <p class="settings-help" id="ollama-help">Ollama must allow this page’s origin. Cloud providers are not configured in this first local build.</p>
+          </section>
+          <section class="settings-section debug-section">
+            <h3>Capabilities</h3>
+            <dl class="capability-list" id="capability-list"></dl>
+          </section>
+          <p class="about-link">Made for thoughtful code. <a href="https://altaredwood.work" target="_blank" rel="noreferrer">Alta Redwood</a></p>
+        </div>
+        <footer class="settings-footer"><button class="button button-primary" value="cancel">Done</button></footer>
+      </form>
+    </dialog>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

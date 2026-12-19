@@ -1,0 +1,10 @@
+{
+  "editor": [
+    { "name": "Cascadia Code", "stack": "\"Cascadia Code\", Consolas, monospace" },
+    { "name": "JetBrains Mono", "stack": "\"JetBrains Mono\", Consolas, monospace" },
+    { "name": "Fira Code", "stack": "\"Fira Code\", Consolas, monospace" },
+    { "name": "IBM Plex Mono", "stack": "\"IBM Plex Mono\", Consolas, monospace" },
+    { "name": "Source Code Pro", "stack": "\"Source Code Pro\", Consolas, monospace" },
+    { "name": "System Monospace", "stack": "ui-monospace, SFMono-Regular, Consolas, monospace" }
+  ]
+}

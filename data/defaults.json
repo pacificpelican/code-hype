@@ -1,0 +1,19 @@
+{
+  "app": "CodeHype",
+  "schema_version": 1,
+  "settings": {
+    "theme": "light",
+    "editorFont": "Cascadia Code",
+    "uiFont": "sans",
+    "fontSize": 14,
+    "autosave": false,
+    "ollamaUrl": ""
+  },
+  "limits": {
+    "projectFiles": 10000,
+    "editableFileBytes": 1048576,
+    "projectContextBytes": 180000,
+    "projectContextFiles": 16,
+    "projectReadRounds": 3
+  }
+}

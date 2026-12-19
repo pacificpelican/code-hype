@@ -1,0 +1,11 @@
+{
+  "providers": [
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "tier": "local",
+      "browser_direct": true,
+      "models_endpoint": "/api/tags"
+    }
+  ]
+}

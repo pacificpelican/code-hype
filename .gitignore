@@ -1,0 +1,6 @@
+node_modules/
+config.local.php
+storage/*
+!storage/.gitkeep
+playwright-report/
+test-results/

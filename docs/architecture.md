@@ -396,3 +396,9 @@ Per standards sections 8 and 9:
 | 4 | Browser targets | **Chromium** for read/write. Other browsers get the read-only adapter. |
 | 5 | Electron | **Later.** For now it runs as a local CLI server plus local web page (see section 2). |
 | 6 | AI project scope | **Active file only by default**; the project is opt-in via an "include project" toggle. |
+
+## 16. Initial implementation status
+
+The initial static-web implementation is in place: the three-pane shell and settings, CodeMirror adapter, IndexedDB scratch/saved files, browser folder access with read-only download fallback, guarded explicit saves, optional project autosave, Ollama browser-direct chat/model discovery, bounded opt-in project reads, proposal-only edits, inline completion, sharing, and focused edit-protocol tests.
+
+Still deferred: the optional PHP persistence and cloud-provider proxy, create/rename/delete controls for real project files, undo snapshots for edits to non-active files, Playwright flows, and Electron/mobile adapters. See the repository README for run instructions and the current shipped scope.
