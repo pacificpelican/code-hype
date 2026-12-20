@@ -295,3 +295,5 @@ This runs the `node:test` suite in [src/ai/edits.test.mjs](./src/ai/edits.test.m
 ## Credits
 
 Made for thoughtful code by [Alta Redwood](https://altaredwood.work). The feather logo is an original SVG based on the sketch in [docs/logo_design_for_Code_Hype.avif](./docs/logo_design_for_Code_Hype.avif).
+
+CodeHype is licensed under the [ISC License](./LICENSE).
