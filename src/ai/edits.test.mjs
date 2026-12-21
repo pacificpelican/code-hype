@@ -49,6 +49,39 @@ test('rejects absolute and traversal paths while allowing ordinary dotfiles', ()
   assert.equal(isSafeProjectPath('src/app.js'), true);
 });
 
+test('accepts a conflict-style closing marker that names the written file', () => {
+  const result = parseActions([
+    'Replacing Cargo.toml.',
+    '<<<WRITE Cargo.toml',
+    '[dependencies]',
+    '>>>>>>> Cargo.toml',
+  ].join('\n'));
+
+  assert.equal(result.text, 'Replacing Cargo.toml.');
+  assert.deepEqual(result.edits, [{ path: 'Cargo.toml', op: 'write', content: '[dependencies]\n' }]);
+  assert.deepEqual(result.errors, []);
+});
+
+test('accepts an EDIT that ends at the REPLACE marker without a final >>>', () => {
+  const result = parseActions([
+    '<<<EDIT src/app.js',
+    '<<<<<<< SEARCH',
+    'const answer = 1;',
+    '=======',
+    'const answer = 42;',
+    '>>>>>>> REPLACE',
+  ].join('\n'));
+
+  assert.deepEqual(result.edits, [{ path: 'src/app.js', op: 'replace', find: 'const answer = 1;', replace: 'const answer = 42;' }]);
+});
+
+test('reports an unclosed action block instead of silently ignoring it', () => {
+  const result = parseActions(['<<<EDIT gallery.rs', 'use std::fs;'].join('\n'));
+
+  assert.deepEqual(result.edits, []);
+  assert.match(result.errors[0], /never closed/);
+});
+
 test('reports malformed action blocks without losing surrounding prose', () => {
   const result = parseActions([
     'Keep this explanation.',

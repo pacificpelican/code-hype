@@ -8,14 +8,49 @@ export function isSafeProjectPath(path) {
   return parts.every(part => part && part !== '.' && part !== '..' && !IGNORED_SEGMENTS.has(part.toLowerCase()));
 }
 
+const OPENER = /^<<<(READ|EDIT|WRITE)(?:[ \t]+(.+?))?[ \t]*$/;
+
+// Small models often close blocks with a conflict-style marker such as
+// ">>>>>>> Cargo.toml" or ">>>>>>> REPLACE" instead of the plain ">>>".
+function closesBlock(line, type, path) {
+  const trimmed = line.trimEnd();
+  if (trimmed === '>>>') return true;
+  const marker = trimmed.match(/^>{7}[ \t]+(.+)$/);
+  if (!marker) return false;
+  if (type === 'EDIT') return marker[1] === 'REPLACE';
+  return Boolean(path) && marker[1] === path;
+}
+
 export function parseActions(response) {
   const edits = [];
   const reads = [];
   const errors = [];
-  const blocks = /^<<<(READ|EDIT|WRITE)(?:[ \t]+([^\r\n]+))?\r?\n([\s\S]*?)^>>>(?:\r?\n|$)/gm;
-  let match;
-  while ((match = blocks.exec(response)) !== null) {
-    const [, type, rawPath, body] = match;
+  const prose = [];
+  const lines = response.split('\n');
+  let index = 0;
+  while (index < lines.length) {
+    const opener = lines[index].replace(/\r$/, '').match(OPENER);
+    if (!opener) {
+      prose.push(lines[index]);
+      index += 1;
+      continue;
+    }
+    const [, type, rawPath] = opener;
+    const path = rawPath?.trim();
+    let end = index + 1;
+    while (end < lines.length && !closesBlock(lines[end].replace(/\r$/, ''), type, path)) end += 1;
+    if (end >= lines.length) {
+      errors.push(`The ${type} action for ${path || 'an unnamed file'} was never closed, so nothing was changed.`);
+      prose.push(...lines.slice(index));
+      break;
+    }
+    let bodyLines = lines.slice(index + 1, end);
+    if (type === 'EDIT' && lines[end].replace(/\r$/, '').trimEnd() !== '>>>') {
+      bodyLines = [...bodyLines, lines[end]];
+      if (lines[end + 1]?.replace(/\r$/, '').trimEnd() === '>>>') end += 1;
+    }
+    index = end + 1;
+    const body = bodyLines.length ? `${bodyLines.join('\n')}\n` : '';
     if (type === 'READ') {
       const requested = body.split(/\r?\n/).map(path => path.trim()).filter(Boolean);
       if (requested.length) reads.push(...requested);
@@ -30,7 +65,7 @@ export function parseActions(response) {
     }
   }
   return {
-    text: response.replace(blocks, '').trim(),
+    text: prose.join('\n').trim(),
     edits,
     reads,
     errors,
