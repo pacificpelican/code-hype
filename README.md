@@ -34,7 +34,7 @@ The browser app itself does not load packages from a CDN. CodeMirror dependency 
 
 ## Local AI
 
-Install and start [Ollama](https://ollama.com), pull a model, and refresh the model list in CodeHype. The browser connects directly to Ollama; configure Ollama's `OLLAMA_ORIGINS` to include the origin shown in the AI panel if the browser blocks cross-origin requests. No provider keys are stored in the browser. Cloud-provider proxying and the optional PHP persistence API are not implemented yet; without Ollama, the editor, file handling, settings, and sharing continue to work.
+[Install](https://github.com/pacificpelican/sf3am#local-ollama-setup) and start [Ollama](https://ollama.com/), pull a model, and refresh the model list in CodeHype. The browser connects directly to Ollama; configure Ollama's `OLLAMA_ORIGINS` to include the origin shown in the AI panel if the browser blocks cross-origin requests. No provider keys are stored in the browser. Cloud-provider proxying and the optional PHP persistence API are not implemented yet; without Ollama, the editor, file handling, settings, and sharing continue to work.
 
 AI edits are displayed as proposals. They are never applied until you select **Apply**. Project files are included only when **Include project files** is enabled; project reads requested by the model are limited to three follow-up rounds and a bounded context budget.
 
