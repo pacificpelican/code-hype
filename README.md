@@ -38,6 +38,18 @@ Install and start [Ollama](https://ollama.com), pull a model, and refresh the mo
 
 AI edits are displayed as proposals. They are never applied until you select **Apply**. Project files are included only when **Include project files** is enabled; project reads requested by the model are limited to three follow-up rounds and a bounded context budget.
 
+### Ask the AI to edit a file
+
+Name the file, describe the change, and ask for a **Proposed change** rather than a code snippet. Open the target file first, and select the relevant lines if that helps identify the right occurrence. To edit a different project file without opening it, enable **Include project files** and give its project-relative path.
+
+Try these prompts, replacing the sample paths and text with yours:
+
+- **Replace a value:** "In `src/settings.js`, change `const pageSize = 20;` to `const pageSize = 50;`. Propose a CodeHype EDIT and leave everything else unchanged."
+- **Insert next to an anchor:** "In the active file, add `aria-label="Search"` to the button with `id="search-button"`. Propose an EDIT using the existing button markup as the anchor."
+- **Remove one occurrence:** "Read `src/app.js` first if its contents aren't in context. Remove the `console.debug('ready');` call inside `startApp`, not the one inside `resetApp`. Propose an EDIT with enough unchanged context to identify the right call."
+
+You don't need to type the [action markers](#edit-protocol) yourself. If the assistant replies with prose or a snippet but no card, try: "Return a raw CodeHype `<<<EDIT` block, not a Markdown diff. Copy the SEARCH text exactly from the current file, including indentation." If **Apply** reports that the text wasn't found or matches more than once, ask for a fresh proposal using the current text and enough surrounding lines to make the match unique. Review the diff before applying.
+
 ## The interface
 
 CodeHype uses a desktop-first, three-column workspace: **files** on the left, the **editor** in the middle, and the **AI assistant** on the right. The look is mostly monochrome with purple and orange accents, thin 1px lines, and mostly square corners, in light and dark themes.
@@ -176,18 +188,18 @@ Only the editor adapter imports CodeMirror. After changing `codemirror-entry.js`
 
 ### Edit protocol
 
-[src/ai/edits.js](./src/ai/edits.js) exports `parseActions(response)` → `{ text, edits, reads, errors }`, `applyEditToText(text, edit)`, and `isSafeProjectPath(path)`. The model expresses actions as fenced blocks inside normal prose:
+[src/ai/edits.js](./src/ai/edits.js) exports `parseActions(response)` → `{ text, edits, reads, errors }`, `applyEditToText(text, edit)`, and `isSafeProjectPath(path)`. The [chat prompt](./src/modules/dialogue/index.js) teaches the model to emit raw action blocks alongside normal prose, without Markdown fences. The fences below are only for display:
 
 ```text
 <<<READ
 src/utils.js
 >>>
 
-<<<EDIT src/a.js
+<<<EDIT src/settings.js
 <<<<<<< SEARCH
-const oldVal = 1;
+const pageSize = 20;
 =======
-const oldVal = 2;
+const pageSize = 50;
 >>>>>>> REPLACE
 >>>
 
@@ -200,6 +212,35 @@ export const created = true;
 - `WRITE` becomes `{ path, op: 'write', content }`. It replaces a whole file, or creates a new one when project files are included.
 - `READ` requests more files. It is honoured only when **Include project files** is on.
 - Paths must be relative. Absolute paths, `..`, backslashes, NUL bytes, and ignored directories are rejected. Malformed blocks are reported without hiding the surrounding prose.
+
+An insertion keeps an existing anchor in both sections:
+
+  ```text
+  <<<EDIT index.html
+  <<<<<<< SEARCH
+    <button id="search-button">Search</button>
+  =======
+    <button id="search-button" aria-label="Search">Search</button>
+  >>>>>>> REPLACE
+  >>>
+  ```
+
+For a deletion, include unchanged neighboring lines in both sections if the line repeats. To remove a whole line without leaving a blank one, keep a neighboring line in the replacement:
+
+  ```text
+  <<<EDIT src/app.js
+  <<<<<<< SEARCH
+  function startApp() {
+    console.debug('ready');
+    mountApp();
+  }
+  =======
+  function startApp() {
+    mountApp();
+  }
+  >>>>>>> REPLACE
+  >>>
+  ```
 
 ### Persistence
 
