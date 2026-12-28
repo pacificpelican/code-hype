@@ -21,6 +21,22 @@ CodeHype is a static web app. The prebuilt CodeMirror bundle is checked in, so r
 2. Run `php -S localhost:8000 router.php` from this directory, or use `npm run serve`.
 3. Open `http://localhost:8000`.
 
+### OpenClaw
+
+CodeHype includes a lightweight OpenClaw skill for launching the editor and editing a selected project directly on disk. Install it into the current OpenClaw workspace with:
+
+```powershell
+npm run openclaw:install
+```
+
+Then run the managed skill's launcher with a project directory:
+
+```powershell
+powershell -NoProfile -File "$HOME\.openclaw\workspace\skills\codehype\start-codehype.ps1" -ProjectPath "C:\path\to\project"
+```
+
+The launcher binds only to `127.0.0.1` and reuses an existing CodeHype server on the selected port. The skill does not control or save browser buffers; after an OpenClaw file edit, reload or reopen the affected buffer in CodeHype. See [the skill runbook](./openclaw/skills/codehype/SKILL.md) for the full workflow and guardrails.
+
 The app also works from another static web server. Browser folder read/write access requires a secure context (localhost or HTTPS) and a supporting Chromium browser. Other browsers can open a folder read-only and download saved changes. Scratch and saved-in-CodeHype files are stored in the browser's IndexedDB.
 
 To rebuild the vendored CodeMirror bundle after changing its adapter or dependencies:

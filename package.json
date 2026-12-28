@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build:editor": "node scripts/build-editor.mjs",
+    "openclaw:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-openclaw-skill.ps1",
     "test": "node --test",
     "serve": "php -S localhost:8000 router.php"
   },
