@@ -45,6 +45,31 @@ Pass `-OpenBrowser` when the user asks to launch a browser window. Pass `-AppRoo
 
 After launch, provide the URL and tell the user to choose the displayed project path with **Open folder**. The skill does not bypass CodeHype's browser permission prompt.
 
+## Current entry points and API boundary
+
+CodeHype version 0.1.0 is a native-module browser app served by the loopback PHP static router:
+
+- Browser entry: `http://127.0.0.1:<port>/`
+- App shell: `index.html`
+- JavaScript boot entry: `src/main.js`
+- Launch hints: query parameters `project=<absolute-directory>` and optional `file=<project-relative-path>`
+- The PHP router serves static files and returns 404 for missing, blocked, or PHP paths. CodeHype has no REST, WebSocket, PHP write, or live-browser-buffer control endpoint.
+
+The browser exposes `window.CODEHYPE` for debugging. It contains `state`, `mods`, `bus`, and the layout-installed `toast` function. `bus.on(name, listener)` and `bus.emit(name, detail)` are synchronous. Current event names are `project:opened`, `file:selected`, `buffer:changed`, `file:saved`, `file:reloaded`, `ai:status`, `ai:model-changed`, and `settings:changed`.
+
+Current module APIs:
+
+- `mods.files`: project/scratch/saved-file getters; `readProjectFile`, `writeProjectFile`, `createProjectFile`, `readSavedFile`, `writeSavedFile`, `refreshSaved`, `refreshTree`, and `getRecentProject`
+- `mods.editor`: `active`, `buffers`, `getText`, `getSelection`, `openProjectFile`, `openSavedFile`, `save`, `reloadFromDisk`, `applyProposal`, `applyProjectProposal`, `focus`, and `getEditorAdapter`
+- `mods.ai`: `discover`, `listModels`, `refreshModels`, `chat`, `complete`, and `getEndpoint`
+- `mods.dialogue`: `send` and `refreshModels`
+- `mods.settings`: `persist`, `syncModel`, and `applyAppearance`
+- `mods.debug`: `render`
+
+`window.CODEHYPE` is a browser-local debugging surface, not an authenticated control API. Do not call it through browser automation on OpenClaw's behalf. Direct disk editing is the supported integration boundary.
+
+The AI module talks directly to Ollama, not to a CodeHype backend: it discovers models with `GET /api/tags`, streams chat through `POST /api/chat`, and requests completion through `POST /api/generate`. The configured Ollama URL is tried before `http://localhost:11434` and `http://127.0.0.1:11434`.
+
 ## Edit a project
 
 Edit the requested files directly on disk inside the project directory. Use the agent's normal file-editing tools; do not modify files in the CodeHype repository unless that repository is the requested project.
