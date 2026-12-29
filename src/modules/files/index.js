@@ -1,6 +1,8 @@
 import { createFsaAdapter } from '../../adapters/fs/fsa.js';
 import { createVirtualAdapter } from '../../adapters/fs/virtual.js';
 import { getRecord } from '../../adapters/storage/local.js';
+import { matchesLaunchProject } from '../../core/launch-request.js';
+import { isSafeProjectPath } from '../../ai/edits.js';
 
 export const name = 'files';
 
@@ -16,6 +18,14 @@ export async function init(G) {
   const fileCount = document.getElementById('file-count');
   const savedCount = document.getElementById('saved-count');
   const projectName = document.getElementById('project-name');
+  const openRequest = document.getElementById('open-request');
+  const openRequestPath = document.getElementById('open-request-path');
+  const launchRequest = G.state.launchRequest;
+
+  if (launchRequest) {
+    openRequest.hidden = false;
+    openRequestPath.textContent = launchRequest.projectPath;
+  }
 
   function renderTree(nodes, container, activePath = '', depth = 0) {
     container.replaceChildren();
@@ -100,6 +110,22 @@ export async function init(G) {
     fileCount.textContent = String(project.entries.size);
     document.getElementById('restore-project').hidden = project.kind !== 'fsa';
     G.bus.emit('project:opened', { project });
+    if (!G.state.launchRequest) return;
+    if (!matchesLaunchProject(project.name, G.state.launchRequest.projectPath)) {
+      G.toast(`Choose ${launchRequest.projectPath} to complete the workspace launch request.`);
+      return;
+    }
+    const requestedFile = G.state.launchRequest.filePath;
+    openRequest.hidden = true;
+    G.state.launchRequest = null;
+    if (!requestedFile) {
+      G.toast(`Opened the requested workspace: ${project.name}.`);
+    } else if (!isSafeProjectPath(requestedFile) || !project.entries.has(requestedFile)) {
+      G.toast(`The workspace opened, but requested file ${requestedFile} is not available.`);
+    } else {
+      await G.mods.editor?.openProjectFile(requestedFile);
+      G.toast(`Opened ${requestedFile} from the workspace request.`);
+    }
   }
 
   document.getElementById('open-folder').addEventListener('click', async () => {

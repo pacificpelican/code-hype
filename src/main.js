@@ -1,4 +1,5 @@
 import { createBus } from './core/bus.js';
+import { parseLaunchRequest } from './core/launch-request.js';
 import { createState, loadSettings } from './core/state.js';
 
 const moduleLoaders = [
@@ -14,8 +15,10 @@ const moduleLoaders = [
 ];
 
 async function boot() {
+  const state = createState(loadSettings());
+  state.launchRequest = parseLaunchRequest(window.location.search);
   const G = {
-    state: createState(loadSettings()),
+    state,
     mods: {},
     bus: createBus(),
   };

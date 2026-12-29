@@ -127,7 +127,7 @@ Following the standards' fault-tolerant module pattern:
 | `share` | Share-sheet button (Web Share API, clipboard fallback) |
 | `debug` | Honest capability report: PHP present?, storage driver, FS mode, active AI tier |
 
-**Events (initial set):** `project:opened`, `project:closed`, `file:selected`, `file:saved`, `buffer:changed`, `ai:status`, `ai:model-changed`, `edits:proposed`, `edits:applied`, `settings:changed`.
+**Events (initial set):** `project:opened`, `project:closed`, `file:selected`, `file:saved`, `file:reloaded`, `buffer:changed`, `ai:status`, `ai:model-changed`, `edits:proposed`, `edits:applied`, `settings:changed`.
 
 ### 4.1 Autosave and AI auto-apply, clarified
 
@@ -159,6 +159,24 @@ interface FS {
 - **`virtual`**: files stored in IndexedDB, labelled "saved in app". This backs the left panel's collapsible "Saved files" list and the no-project scratch editor.
 - **Ignored by default** in tree and AI context: `.git`, `node_modules`, build output, `storage`, binaries, files over a size cap. Configurable.
 - **Encoding and external-edit safety**: `readFile` checks for NUL bytes and decodes with `TextDecoder('utf-8', { fatal: true })`, surfacing binary or non-UTF-8 files as uneditable rather than corrupting them. `writeFile` compares `File.lastModified` against `expectedMtimeMs` when provided so external changes (`git`, formatters, other editors) trigger a conflict prompt instead of being silently overwritten.
+
+### 5.1 OpenClaw integration
+
+OpenClaw uses a workspace skill plus a PowerShell launcher rather than a browser-control API. The launcher:
+
+- validates an absolute project directory and optional file;
+- rejects a file outside the project;
+- binds PHP only to `127.0.0.1`;
+- reuses an existing CodeHype server when the requested port already serves CodeHype;
+- places URL-encoded `project` and `file` hints in the launch URL.
+
+Those URL values do not grant filesystem access. The files module displays the requested directory, and the user must still select that folder through `showDirectoryPicker()` and approve read/write permission. After the selected folder name matches the request, an allowed file path is opened automatically.
+
+OpenClaw edits ordinary project files on disk. The editor checks the visible active project buffer every 2.5 seconds and when the document regains focus. It compares both `mtimeMs` and text so changes are detected even when timestamp precision is coarse. Clean buffers reload and emit `file:reloaded`; dirty buffers preserve their text and warn the user. A later save still goes through the FS adapter's `expectedMtimeMs` guard.
+
+The `/codehype` slash command uses OpenClaw's direct `command-dispatch: tool` path. This bypasses model tool-call generation and is the recommended invocation for small or unreliable local models. Browser-buffer read/write and REST/WebSocket editor-control endpoints remain intentionally deferred: direct file editing provides a simpler trust boundary and avoids conflicting with CodeMirror's unsaved state.
+
+This integration is optional and loosely coupled. The browser imports no OpenClaw code and never contacts an OpenClaw process or API. Its small app-facing additions are generic: parse workspace/file URL hints and detect external disk changes. OpenClaw-specific behavior stays under `openclaw/` and in the PowerShell installer. A normal CodeHype user can omit installation entirely without losing editor, filesystem, storage, or AI functionality.
 
 **Editor adapter** (`adapters/editor/codemirror.js`): wraps CodeMirror 6 behind editor-agnostic primitives (`mount`, `openBuffer`, `getSelection`, `applyEdit` with single-step undo grouping, `setGhostText` / `clearGhostText` with Tab/Esc handling, and `renderDiff`). Feature modules (`editor`, `completion`, `dialogue`) call this adapter via `G.mods.editor` and never import `@codemirror/*` directly.
 
@@ -382,7 +400,8 @@ Per standards sections 8 and 9:
 4. **Agent edits:** context builder, edit protocol, diff review/apply/undo, path safety, tests.
 5. **PHP layer + cloud:** `config.php`, `router.php`, health probe, LLM proxy, OpenAI/Anthropic providers, SQLite store.
 6. **Completion and share:** inline ghost-text completion, share adapter.
-7. **Hardening:** Playwright flows, audits, `API.md`, `AI_CONTENT.md`, `MODDING.md`, README.
+7. **OpenClaw:** workspace skill, loopback launcher, URL launch requests, direct filesystem editing, and safe external-change reload.
+8. **Hardening:** Playwright flows, audits, `API.md`, `AI_CONTENT.md`, `MODDING.md`, README.
 
 ---
 
@@ -396,9 +415,10 @@ Per standards sections 8 and 9:
 | 4 | Browser targets | **Chromium** for read/write. Other browsers get the read-only adapter. |
 | 5 | Electron | **Later.** For now it runs as a local CLI server plus local web page (see section 2). |
 | 6 | AI project scope | **Active file only by default**; the project is opt-in via an "include project" toggle. |
+| 7 | OpenClaw control boundary | **Optional, direct filesystem edits plus browser permission.** A loopback launcher may request a project/file, and clean buffers may reload from disk, but OpenClaw receives no live-buffer or arbitrary HTTP write API, and CodeHype has no runtime dependency on OpenClaw. |
 
 ## 16. Initial implementation status
 
-The initial static-web implementation is in place: the three-pane shell and settings, CodeMirror adapter, IndexedDB scratch/saved files, browser folder access with read-only download fallback, guarded explicit saves, optional project autosave, Ollama browser-direct chat/model discovery, bounded opt-in project reads, proposal-only edits, inline completion, sharing, and focused edit-protocol tests.
+The initial static-web implementation is in place: the three-pane shell and settings, CodeMirror adapter, IndexedDB scratch/saved files, browser folder access with read-only download fallback, guarded explicit saves, optional project autosave, Ollama browser-direct chat/model discovery, bounded opt-in project reads, proposal-only edits, inline completion, sharing, OpenClaw workspace/file launch hints, safe external-change refresh, and focused logic tests.
 
 Still deferred: the optional PHP persistence and cloud-provider proxy, create/rename/delete controls for real project files, undo snapshots for edits to non-active files, Playwright flows, and Electron/mobile adapters. See the repository README for run instructions and the current shipped scope.

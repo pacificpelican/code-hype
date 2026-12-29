@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
   [string]$ProjectPath,
+  [string]$FilePath,
   [string]$AppRoot,
   [int]$Port = 8000,
   [switch]$OpenBrowser
@@ -49,6 +50,26 @@ if ($ProjectPath) {
   }
 }
 
+if ($FilePath) {
+  if (-not $ProjectPath) {
+    throw 'A project path is required when a file path is provided.'
+  }
+  $resolvedFile = (Resolve-Path -LiteralPath $FilePath).Path
+  if (-not (Test-Path -LiteralPath $resolvedFile -PathType Leaf)) {
+    throw "The requested file does not exist: $resolvedFile"
+  }
+  $projectUri = [Uri]($ProjectPath.TrimEnd('\') + '\')
+  $fileUri = [Uri]$resolvedFile
+  if (-not $projectUri.IsBaseOf($fileUri)) {
+    throw "The requested file is outside the project: $resolvedFile"
+  }
+  $FilePath = [Uri]::UnescapeDataString($projectUri.MakeRelativeUri($fileUri).ToString()).Replace('/', '\')
+  if ($FilePath.StartsWith('..') -or [System.IO.Path]::IsPathRooted($FilePath)) {
+    throw "The requested file is outside the project: $resolvedFile"
+  }
+  $FilePath = $FilePath.Replace('\', '/')
+}
+
 if ($Port -lt 1 -or $Port -gt 65535) {
   throw "Invalid port: $Port"
 }
@@ -59,6 +80,14 @@ if (-not $php) {
 }
 
 $url = "http://127.0.0.1:$Port/"
+$launchUrl = $url
+if ($ProjectPath) {
+  $query = "project=$([Uri]::EscapeDataString($ProjectPath))"
+  if ($FilePath) {
+    $query += "&file=$([Uri]::EscapeDataString($FilePath))"
+  }
+  $launchUrl += "?$query"
+}
 $started = $false
 $serverPid = $null
 
@@ -87,12 +116,13 @@ if (-not (Test-CodeHypeServer -Url $url)) {
 }
 
 if ($OpenBrowser) {
-  Start-Process $url
+  Start-Process $launchUrl
 }
 
 [PSCustomObject]@{
-  url = $url
+  url = $launchUrl
   projectPath = $ProjectPath
+  filePath = $FilePath
   appRoot = $AppRoot
   started = $started
   serverPid = $serverPid

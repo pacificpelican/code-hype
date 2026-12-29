@@ -9,6 +9,7 @@
 CodeHype is a static web app. The prebuilt CodeMirror bundle is checked in, so running the app needs no build step, no accounts, and no cloud services. The editor works fully offline; the AI assistant is an optional extra that runs against a local [Ollama](https://ollama.com) server.
 
 - [Run locally](#run-locally)
+- [OpenClaw](#openclaw)
 - [Local AI](#local-ai)
 - [The interface](#the-interface)
 - [Internal APIs](#internal-apis)
@@ -23,19 +24,68 @@ CodeHype is a static web app. The prebuilt CodeMirror bundle is checked in, so r
 
 ### OpenClaw
 
-CodeHype includes a lightweight OpenClaw skill for launching the editor and editing a selected project directly on disk. Install it into the current OpenClaw workspace with:
+OpenClaw support is optional. CodeHype itself needs no OpenClaw installation, does not connect to OpenClaw, and behaves as a normal local editor without it. The repository includes a separate OpenClaw skill for users who want to launch the editor and edit a selected project directly on disk. It does not grant OpenClaw control of CodeMirror or bypass the browser's folder permission prompt.
+
+#### Install and verify
+
+Install the repository copy into the current OpenClaw workspace:
 
 ```powershell
 npm run openclaw:install
+openclaw skills check --agent main
 ```
 
-Then run the managed skill's launcher with a project directory:
+The skill requires `php` and `powershell`, and OpenClaw should list `codehype` as ready. Re-run the install command after changing `openclaw/skills/codehype/`.
+
+#### Launch a project
+
+Run the managed launcher with an absolute project path:
 
 ```powershell
-powershell -NoProfile -File "$HOME\.openclaw\workspace\skills\codehype\start-codehype.ps1" -ProjectPath "C:\path\to\project"
+powershell -NoProfile -File "$HOME\.openclaw\workspace\skills\codehype\start-codehype.ps1" `
+  -ProjectPath "C:\path\to\project" `
+  -OpenBrowser
 ```
 
-The launcher binds only to `127.0.0.1` and reuses an existing CodeHype server on the selected port. The skill does not control or save browser buffers; after an OpenClaw file edit, reload or reopen the affected buffer in CodeHype. See [the skill runbook](./openclaw/skills/codehype/SKILL.md) for the full workflow and guardrails.
+Add `-FilePath "C:\path\to\project\src\main.js"` to request that file after the folder opens. Add `-Port 8766` to choose another port; the default is `8000`.
+
+In the browser:
+
+1. Confirm the requested path in the purple **Folder launch requested** notice.
+2. Select **Open folder** and choose that exact directory.
+3. Grant Chromium's File System Access permission when prompted.
+4. If a file was requested, CodeHype opens it after the folder is accepted.
+
+The request travels only in the localhost URL. It is a convenience hint, not filesystem authorization; CodeHype can open only a folder the user selects.
+
+#### Edit from OpenClaw
+
+OpenClaw edits source files directly on disk. While CodeHype is visible:
+
+- a clean active buffer reloads when its contents or modification time changes;
+- a dirty buffer stays untouched and displays a conflict warning;
+- saving that dirty buffer still performs the existing `expectedMtimeMs` conflict check, preventing an accidental overwrite.
+
+For a deterministic OpenClaw launch that does not depend on local-model tool usage, use the user-invocable slash command with the launcher command as its raw argument:
+
+```text
+/codehype powershell -NoProfile -File "C:\Users\you\.openclaw\workspace\skills\codehype\start-codehype.ps1" -ProjectPath "C:\path\to\project" -OpenBrowser
+```
+
+The `/codehype` command bypasses the model and dispatches directly to OpenClaw's `exec` tool. This is recommended for smaller local models that lose track of tool schemas or claim success without a tool result.
+
+#### Boundaries and troubleshooting
+
+- The core launch-request and external-refresh behavior is generic and useful with any local tool; `openclaw/` is the only OpenClaw-specific integration package.
+- The OpenClaw skill and launcher are not loaded, referenced, or required by a normal CodeHype browser session.
+- The server binds only to `127.0.0.1`; the launcher reuses an existing CodeHype server on the selected port.
+- Project and file arguments must exist, and a requested file must be inside the requested project.
+- Do not expose the PHP server to a LAN or public interface.
+- OpenClaw must have workspace access and `exec` permission in its OpenClaw configuration.
+- If natural-language invocation fails, prefer `/codehype` and then run `openclaw skills check --agent main`.
+- If a skill was changed in an existing OpenClaw session, start a fresh session so it receives the refreshed snapshot.
+
+See [the complete OpenClaw runbook](./openclaw/skills/codehype/SKILL.md) for agent-facing commands and guardrails.
 
 The app also works from another static web server. Browser folder read/write access requires a secure context (localhost or HTTPS) and a supporting Chromium browser. Other browsers can open a folder read-only and download saved changes. Scratch and saved-in-CodeHype files are stored in the browser's IndexedDB.
 
@@ -151,6 +201,7 @@ G = {
     settings,          // persisted user settings (see below)
     project,           // open folder or null
     activeFile,        // file descriptor of the active buffer
+    launchRequest,     // parsed { projectPath, filePath } hint or null
     ai: { available, blockedByCors, endpoint, models, streaming },
   },
   mods: { /* public API of each module, keyed by module name */ },
@@ -169,6 +220,7 @@ G = {
 | `file:selected` | editor | `{ file }` |
 | `buffer:changed` | editor | `{ file, text, dirty }` |
 | `file:saved` | editor | `{ file }` |
+| `file:reloaded` | editor | `{ file, reason: 'external-change' }` |
 | `ai:status` | AI client | `G.state.ai` |
 | `ai:model-changed` | dialogue, settings | `{ model, provider: 'ollama' }` |
 | `settings:changed` | settings | a copy of `G.state.settings` |
@@ -178,7 +230,7 @@ G = {
 | Module | Public API |
 |---|---|
 | `files` | `project`, `scratch`, `savedFiles` getters; `readProjectFile(path, project?)` → `{ text, mtimeMs }`; `writeProjectFile(path, text, expectedMtimeMs, project?)` → `{ mtimeMs, downloaded? }`; `createProjectFile(path, text, project?)`; `readSavedFile(id)`; `writeSavedFile(file, text)`; `refreshSaved()`; `refreshTree(project?)`; `getRecentProject()` |
-| `editor` | `active` (current buffer) and `buffers` (a `Map`) getters; `getText()`; `getSelection()` → `{ from, to, head, text }`; `openProjectFile(path)`; `openSavedFile(id)`; `save()`; `applyProposal(edit, expectedBuffer?)`; `applyProjectProposal(edit, scope)`; `focus()`; `getEditorAdapter()` |
+| `editor` | `active` (current buffer) and `buffers` (a `Map`) getters; `getText()`; `getSelection()` → `{ from, to, head, text }`; `openProjectFile(path)`; `openSavedFile(id)`; `save()`; `reloadFromDisk()`; `applyProposal(edit, expectedBuffer?)`; `applyProjectProposal(edit, scope)`; `focus()`; `getEditorAdapter()` |
 | `ai` | `discover()`; `listModels()`; `refreshModels()`; `chat({ system, messages, model, signal })` → async iterable of text chunks, or `null` when AI is unavailable; `complete({ prefix, suffix, model, signal })` → `string` or `null`; `getEndpoint()` |
 | `dialogue` | `send()`; `refreshModels(models)` (re-renders the model list) |
 | `settings` | `persist()`; `syncModel()`; `applyAppearance()` |
@@ -186,6 +238,14 @@ G = {
 | `layout`, `share`, `completion` | No public API. They wire up DOM and bus listeners, and `layout` installs `G.toast`. |
 
 A buffer is `{ key, file, text, savedText, dirty }`. A file descriptor has a `kind` of `'virtual'` (saved in the browser), `'project'` (read/write folder), or `'readonly'`, plus a `path` and `mtimeMs`; project files also reference their `project`.
+
+### OpenClaw launch and external-change flow
+
+[src/core/launch-request.js](./src/core/launch-request.js) parses `project` and optional `file` URL parameters. The files module displays the requested absolute directory, then accepts only a selected folder whose final path segment matches that request; the requested file must pass the existing safe-relative-path rules and exist in the folder entry map. The browser permission grant is never inferred from the URL.
+
+[src/core/external-change.js](./src/core/external-change.js) decides whether the active project buffer is unchanged, should reload, or must preserve dirty local text. The editor polls visible project files every 2.5 seconds, also checks when the window regains focus, and compares both `mtimeMs` and content. A reload is allowed only for a clean buffer; dirty buffers keep their current text and rely on the filesystem adapter's last-modified conflict check at save time.
+
+The launcher and skill source live in [openclaw/skills/codehype/](./openclaw/skills/codehype/). [scripts/install-openclaw-skill.ps1](./scripts/install-openclaw-skill.ps1) copies the runbook and launcher into the configured OpenClaw workspace and writes `codehype-root.txt`, which points the managed launcher back to this repository.
 
 ### Adapters (platform boundary)
 
@@ -293,6 +353,8 @@ This checklist tracks progress against [docs/architecture.md](./docs/architectur
 - [x] Last-modified conflict checks before writing to disk
 - [x] Opt-in autosave for project files; saved-in-browser files always autosave
 - [x] Reopen the most recent folder
+- [x] OpenClaw project/file launch requests with explicit folder permission
+- [x] External-change reload for clean active buffers, with dirty-buffer conflict preservation
 - [x] CodeMirror 6 vendored behind an editor adapter, with tabs, unsaved markers, and Ctrl/Cmd + S
 - [ ] List of several recent projects (only the most recent is kept)
 - [ ] Rename and delete for project files, and delete in the UI for saved-in-browser files (the adapter has `deleteFile`)
@@ -320,6 +382,14 @@ This checklist tracks progress against [docs/architecture.md](./docs/architectur
 - [ ] `edits:proposed`, `edits:applied`, and `project:closed` bus events
 - [ ] Optional auto-apply of AI edits to the active buffer (deliberately not in v1)
 
+### OpenClaw integration
+- [x] Workspace skill with dependency gating and direct `/codehype` tool dispatch
+- [x] Loopback-only, idempotent PowerShell launcher with project/file validation
+- [x] Managed installation command and UTF-8-safe skill generation
+- [x] README runbook, guardrails, and troubleshooting
+- [ ] Automatic background file reload for inactive tabs
+- [ ] Authenticated live-buffer control API (deliberately deferred)
+
 ### Share
 - [x] Web Share API with clipboard and download fallbacks
 - [ ] Sharing the last AI response when the dialogue panel has focus
@@ -332,7 +402,7 @@ This checklist tracks progress against [docs/architecture.md](./docs/architectur
 - [ ] `api/store.php` with SQLite (default) or MySQL/MariaDB, plus the `adapters/storage/remote.js` sync adapter
 
 ### Testing and documentation
-- [x] `node:test` suite for edit parsing, unique matching, path safety, and malformed blocks
+- [x] `node:test` suite for edit parsing, unique matching, path safety, malformed blocks, launch requests, and external-change decisions
 - [ ] Tests for truncation, context trimming, config merge, provider normalization, and storage envelopes
 - [ ] Playwright flows with a mocked file system and mocked AI
 - [ ] Dated audits under `docs/`
@@ -347,7 +417,7 @@ This checklist tracks progress against [docs/architecture.md](./docs/architectur
 npm test
 ```
 
-This runs the `node:test` suite in [src/ai/edits.test.mjs](./src/ai/edits.test.mjs). Folder access through the real browser file picker cannot be automated headlessly, so it is checked by hand.
+This runs the `node:test` suites in [src/ai/edits.test.mjs](./src/ai/edits.test.mjs), [src/core/launch-request.test.mjs](./src/core/launch-request.test.mjs), and [src/core/external-change.test.mjs](./src/core/external-change.test.mjs). Folder access through the real browser file picker cannot be automated headlessly, so it is checked by hand. OpenClaw launch behavior can be smoke-tested with `npm run openclaw:install`, `openclaw skills check --agent main`, and the deterministic `/codehype` command documented above.
 
 ## Credits
 

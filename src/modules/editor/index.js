@@ -1,4 +1,5 @@
 import { createEditor } from '../../adapters/editor/codemirror.js';
+import { externalChangeAction } from '../../core/external-change.js';
 
 export const name = 'editor';
 
@@ -29,6 +30,8 @@ export async function init(G) {
   let current = null;
   let suppressUpdates = false;
   let saveTimer;
+  let externalCheckRunning = false;
+  let warnedExternalMtimeMs = null;
 
   function renderTabs() {
     tabs.replaceChildren();
@@ -98,6 +101,10 @@ export async function init(G) {
     if (!buffer) {
       buffer = { key, file: { ...file, mtimeMs }, text, savedText: text, dirty: false };
       buffers.set(key, buffer);
+    } else if (!buffer.dirty && buffer.file.mtimeMs !== mtimeMs) {
+      buffer.file.mtimeMs = mtimeMs;
+      buffer.text = text;
+      buffer.savedText = text;
     }
     await activate(buffer);
   }
@@ -115,10 +122,43 @@ export async function init(G) {
       buffer.file.mtimeMs = result.mtimeMs;
       buffer.savedText = buffer.text;
       buffer.dirty = false;
+      warnedExternalMtimeMs = null;
       if (result.downloaded) G.toast('Saved a download; this browser cannot write directly to the folder.');
     }
     updateStatus();
     G.bus.emit('file:saved', { file: buffer.file });
+  }
+
+  async function checkExternalChange() {
+    if (externalCheckRunning || document.hidden || !current || current.file.kind !== 'project') return;
+    externalCheckRunning = true;
+    const buffer = current;
+    try {
+      const latest = await G.mods.files.readProjectFile(buffer.file.path, buffer.file.project);
+      const action = externalChangeAction(buffer.file.mtimeMs, latest.mtimeMs, buffer.savedText, latest.text, buffer.dirty);
+      if (current !== buffer || action === 'unchanged') return;
+      if (action === 'preserve-dirty') {
+        if (warnedExternalMtimeMs !== latest.mtimeMs) {
+          warnedExternalMtimeMs = latest.mtimeMs;
+          G.toast(`${buffer.file.path} changed on disk. Your unsaved buffer was preserved; saving will report the conflict.`);
+        }
+        return;
+      }
+      buffer.file.mtimeMs = latest.mtimeMs;
+      buffer.text = latest.text;
+      buffer.savedText = latest.text;
+      warnedExternalMtimeMs = null;
+      suppressUpdates = true;
+      editor.replaceText(latest.text);
+      suppressUpdates = false;
+      updateStatus();
+      G.bus.emit('file:reloaded', { file: buffer.file, reason: 'external-change' });
+      G.toast(`${buffer.file.path} changed on disk and was reloaded.`);
+    } catch (error) {
+      console.warn(`Could not check ${buffer.file.path} for external changes.`, error);
+    } finally {
+      externalCheckRunning = false;
+    }
   }
 
   G.mods.editor = {
@@ -147,6 +187,7 @@ export async function init(G) {
       }
     },
     async save() { return save(); },
+    reloadFromDisk: checkExternalChange,
     async applyProposal(edit, expectedBuffer = current) {
       if (!current) throw new Error('There is no active file.');
       if (current !== expectedBuffer) throw new Error('The active file changed. Return to that file before applying this proposal.');
@@ -192,6 +233,11 @@ export async function init(G) {
   };
 
   saveButton.addEventListener('click', () => save().catch(error => G.toast(error.message)));
+  window.addEventListener('focus', () => checkExternalChange());
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) checkExternalChange();
+  });
+  window.setInterval(checkExternalChange, 2500);
   document.getElementById('new-file').disabled = false;
   await openFile(G.mods.files.scratch, G.mods.files.scratch.text, G.mods.files.scratch.updatedAt);
 }
