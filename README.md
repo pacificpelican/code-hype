@@ -8,6 +8,7 @@
 
 CodeHype is a static web app. The prebuilt CodeMirror bundle is checked in, so running the app needs no build step, no accounts, and no cloud services. The editor works fully offline; the AI assistant is an optional extra that runs against a local [Ollama](https://ollama.com) server.
 
+- [Installation guide](./docs/installation.md)
 - [Run locally](#run-locally)
 - [OpenClaw](#openclaw)
 - [Local AI](#local-ai)
@@ -17,6 +18,8 @@ CodeHype is a static web app. The prebuilt CodeMirror bundle is checked in, so r
 - [Testing](#testing)
 
 ## Run locally
+
+If PHP, Git, or the other required tooling is not installed, follow the step-by-step [installation guide for macOS, Windows, and Ubuntu/Debian](./docs/installation.md).
 
 1. Install PHP 8+ to use the included development server.
 2. Run `php -S localhost:8000 router.php` from this directory, or use `npm run serve`.
